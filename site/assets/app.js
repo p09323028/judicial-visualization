@@ -1005,9 +1005,272 @@
     document.getElementById('buildInfo').innerHTML = tr(`資料涵蓋 ${m0}～${m1}月報；<br>網站資料產生時間：${built}。`, `Covers the monthly reports from ${m0} to ${m1}.<br>Site data generated: ${built}.`);
   }
 
+  // ---------- 資料查詢 ----------
+  // 資料：data/q/index.js（window.JQ_INDEX 表清單）與 data/q/tNN.js（window.JQ[表號]，選到才載入）
+  // 三個維度：期間、類別（法院、罪名…）、指標。一個放表格的列、一個放欄，其餘只能選一個值。以表格呈現，不繪圖。
+  const QIDX = window.JQ_INDEX || [];
+  const Q_KIND = { m: tr('單月', 'Monthly'), y: tr('年度', 'Annual'), c: tr('今年累計', 'Year to date') };
+  const Q_DIM = { period: tr('期間', 'Period'), row: tr('類別', 'Category'), col: tr('指標', 'Measure') };
+  const q = { init: false, id: null, d: null, idx: null, kind: 'm', from: null, to: null, x: 'period', s: 'col', rows: new Set(), cols: new Set(), keep: {} };
+  const $q = (id) => document.getElementById(id);
+
+  function qLoad(id) {
+    const J = window.JQ || {};
+    if (J[id]) return Promise.resolve(J[id]);
+    // 用 <script> 載入而非 fetch，直接開啟檔案（file://）也能運作
+    return new Promise((resolve, reject) => {
+      const sc = document.createElement('script');
+      sc.src = `data/q/t${id}.js`;
+      sc.onload = () => (window.JQ?.[id] ? resolve(window.JQ[id]) : reject(new Error(id)));
+      sc.onerror = () => reject(new Error(id));
+      document.head.appendChild(sc);
+    });
+  }
+
+  const qHasRows = () => q.d.rows.length > 1;
+  const qDims = () => (qHasRows() ? ['period', 'row', 'col'] : ['period', 'col']);
+  const qFixed = (dim) => dim !== q.x && dim !== q.s;
+  const qPeriods = () => [...new Set(q.d.recs.filter((r) => r[0] === q.kind).map((r) => r[1]))].sort();
+  const qPerName = (p) => {
+    if (q.kind === 'y') return yr(p);
+    if (q.kind === 'c') { const [y, m] = p.split('-'); return +m === 12 ? tr(`${y}年全年`, `${ad(y)} full year`) : monthRange(1, +m, y); }
+    return per(p);
+  };
+  const qRowName = (r) => {
+    if (r === '') return tr('（全部）', '(total)');
+    if (!EN) return r;
+    if (r === '合計') return 'Total';
+    return isDistrictCourt(r) ? shortCourt(r) : lb(r);
+  };
+  const qName = (dim, v) => (dim === 'period' ? qPerName(v) : dim === 'row' ? qRowName(q.d.rows[v]) : lb(q.d.cols[v]));
+  const qGet = (p, r, c) => { const a = q.idx.get(`${q.kind}|${p}|${r}`); return a ? (a[c] ?? null) : null; };
+  const qSorted = (set) => [...set].sort((a, b) => a - b);
+
+  function qMsg(text) {
+    const el = $q('qMsg');
+    el.hidden = !text;
+    el.textContent = text || '';
+  }
+
+  function qValues(dim) {
+    if (dim === 'period') {
+      if (qFixed('period')) return [q.to];
+      const ps = qPeriods();
+      const i0 = ps.indexOf(q.from), i1 = ps.indexOf(q.to);
+      return ps.slice(Math.min(i0, i1), Math.max(i0, i1) + 1);
+    }
+    if (dim === 'row') return qHasRows() ? qSorted(q.rows) : [0];
+    return qSorted(q.cols);
+  }
+
+  // 只能選一個值的維度：多選時留第一個，沒選時選第一項；原本的複選先記著，回到列或欄時還原
+  function qNormalize() {
+    for (const dim of ['row', 'col']) {
+      const set = dim === 'row' ? q.rows : q.cols;
+      if (!qFixed(dim)) {
+        if (q.keep[dim]) { q.keep[dim].forEach((i) => set.add(i)); q.keep[dim] = null; }
+        continue;
+      }
+      if (set.size > 1) q.keep[dim] = new Set(set);
+      const one = set.size ? qSorted(set)[0] : 0;
+      set.clear(); set.add(one);
+    }
+  }
+
+  function qFillPeriods() {
+    const ps = qPeriods();
+    const opts = ps.slice().reverse().map((p) => `<option value="${p}">${qPerName(p)}</option>`).join('');
+    $q('qFrom').innerHTML = opts; $q('qTo').innerHTML = opts;
+    if (!ps.includes(q.to)) q.to = ps[ps.length - 1];
+    if (!ps.includes(q.from)) q.from = ps[Math.max(0, ps.length - (q.kind === 'm' ? 24 : ps.length))];
+    $q('qFrom').value = q.from; $q('qTo').value = q.to;
+    const fixed = qFixed('period');
+    $q('qFromWrap').hidden = fixed;
+    $q('qToLabel').textContent = fixed ? Q_DIM.period : tr('迄', 'To');
+  }
+
+  function qFillAxes() {
+    const dims = qDims();
+    $q('qX').innerHTML = dims.map((d) => `<option value="${d}">${Q_DIM[d]}</option>`).join('');
+    $q('qSeries').innerHTML = `<option value="">${tr('不分欄（單一數值）', 'None (single value)')}</option>` + dims.filter((d) => d !== q.x).map((d) => `<option value="${d}">${Q_DIM[d]}</option>`).join('');
+    $q('qX').value = q.x; $q('qSeries').value = q.s;
+  }
+
+  function qPicker(dim) {
+    const box = $q(dim === 'row' ? 'qRowsBox' : 'qColsBox');
+    if (dim === 'row' && !qHasRows()) { box.hidden = true; return; }
+    box.hidden = false;
+    const items = dim === 'row' ? q.d.rows : q.d.cols;
+    const set = dim === 'row' ? q.rows : q.cols;
+    const single = qFixed(dim);
+    const type = single ? 'radio' : 'checkbox';
+    box.innerHTML = `
+      <h3>${Q_DIM[dim]} <span class="q-count"></span></h3>
+      <p class="takeaway">${single ? tr('這個維度沒有放在表格的列或欄，只能選一項。', 'Not used for rows or columns, so pick one.') : tr('可複選。', 'Select one or more.')}</p>
+      <div class="q-tools">
+        <input type="search" placeholder="${tr('搜尋…', 'Search…')}" aria-label="${tr('搜尋', 'Search')}${Q_DIM[dim]}">
+        ${single ? '' : `<button class="ghost-btn" type="button" data-act="all">${tr('全選', 'All')}</button><button class="ghost-btn" type="button" data-act="none">${tr('清除', 'Clear')}</button>`}
+      </div>
+      <div class="q-list" role="group" aria-label="${Q_DIM[dim]}">
+        ${items.map((it, i) => `<label><input type="${type}" name="q-${dim}" value="${i}"${set.has(i) ? ' checked' : ''}><span>${qName(dim, i)}</span></label>`).join('')}
+      </div>`;
+    const count = () => { box.querySelector('.q-count').textContent = tr(`已選 ${set.size} / ${items.length}`, `${set.size} of ${items.length} selected`); };
+    count();
+    box.querySelector('.q-list').addEventListener('change', (e) => {
+      const i = +e.target.value;
+      if (single) { set.clear(); set.add(i); }
+      else if (e.target.checked) set.add(i); else set.delete(i);
+      count(); qDraw();
+    });
+    box.querySelector('input[type="search"]').addEventListener('input', (e) => {
+      const k = e.target.value.trim().toLowerCase();
+      box.querySelectorAll('.q-list label').forEach((l) => { l.hidden = !!k && !l.textContent.toLowerCase().includes(k); });
+    });
+    box.querySelectorAll('[data-act]').forEach((b) => b.addEventListener('click', () => {
+      box.querySelectorAll('.q-list label:not([hidden]) input').forEach((inp) => {
+        inp.checked = b.dataset.act === 'all';
+        if (inp.checked) set.add(+inp.value); else set.delete(+inp.value);
+      });
+      count(); qDraw();
+    }));
+  }
+
+  function qRefreshControls() {
+    qNormalize();
+    qFillAxes();
+    qFillPeriods();
+    qPicker('row');
+    qPicker('col');
+  }
+
+  // 目前選取組成的表格：cats（列）、ser（欄）
+  function qBuild() {
+    const X = q.x, S = q.s;
+    const vals = { period: qValues('period'), row: qValues('row'), col: qValues('col') };
+    const fixedVal = { period: q.to, row: vals.row[0], col: vals.col[0] };
+    const sVals = S ? vals[S] : [null];
+    const fixedDesc = qDims().filter((d) => d !== X && d !== S).map((d) => `${Q_DIM[d]}：${qName(d, fixedVal[d])}`);
+    const lone = ['col', 'row', 'period'].find((d) => qDims().includes(d) && d !== X);
+    const ser = sVals.map((sv) => ({
+      name: S ? qName(S, sv) : (lone ? qName(lone, fixedVal[lone]) : tr('數值', 'Value')),
+      data: vals[X].map((xv) => {
+        const pick = { ...fixedVal, [X]: xv };
+        if (S) pick[S] = sv;
+        return qGet(pick.period, pick.row, pick.col);
+      }),
+    }));
+    return { X, S, cats: vals[X].map((v) => qName(X, v)), ser, fixedDesc };
+  }
+
+  const qEsc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+
+  function qDraw() {
+    if (!q.d) return;
+    const b = qBuild();
+    const el = $q('c-query');
+    if (!b.cats.length || !b.ser.length) {
+      el.innerHTML = '';
+      qMsg(tr(`請至少選一個${Q_DIM[!b.cats.length ? b.X : b.S]}。`, `Select at least one ${Q_DIM[!b.cats.length ? b.X : b.S].toLowerCase()}.`));
+      return;
+    }
+    // 期間不連續（例如機關別表 110–113 年只有 12 月號）
+    let msg = '';
+    if (q.kind === 'm' && (b.X === 'period' || b.S === 'period')) {
+      const ps = qValues('period');
+      const cont = ps.every((p, i) => i === 0 || (() => { const [y, m] = ps[i - 1].split('-').map(Number); return p === (m === 12 ? `${y + 1}-01` : `${y}-${String(m + 1).padStart(2, '0')}`); })());
+      if (!cont) msg = tr('所選期間不連續：110–113 年只收錄 12 月號，這段期間的機關別資料只有 12 月。', 'The period has gaps: only the December issues are available for 2021–2024.');
+    }
+    if (!b.ser.some((sr) => sr.data.some((v) => v != null))) msg = tr('所選組合沒有資料，請換個期間或項目。', 'No data for this selection.');
+    qMsg(msg);
+    const meta = QIDX.find((t) => t.id === q.id);
+    const cell = (v) => (v == null ? '—' : fmt(v, Number.isInteger(v) ? 0 : 2));
+    const corner = b.S ? `${Q_DIM[b.X]} ＼ ${Q_DIM[b.S]}` : Q_DIM[b.X];
+    el.innerHTML = `
+      <h3>${tr('表', 'Table ')}${q.id}　${qEsc(meta ? meta.title : q.d.title)}</h3>
+      <p class="takeaway">${qEsc(b.fixedDesc.join(tr('・', ' · ')))}</p>
+      <div class="data-table-wrap q-table">
+        <table class="data-table">
+          <thead><tr><th scope="col">${corner}</th>${b.ser.map((sr) => `<th scope="col">${qEsc(sr.name)}</th>`).join('')}</tr></thead>
+          <tbody>${b.cats.map((c, i) => `<tr><th scope="row">${qEsc(c)}</th>${b.ser.map((sr) => `<td>${cell(sr.data[i])}</td>`).join('')}</tr>`).join('')}</tbody>
+        </table>
+      </div>
+      <div class="card-foot"><span class="source">${SRC} ${tr('表', 'Table ')}${q.id}</span>
+        <span class="source">${tr(`${b.cats.length} 列 × ${b.ser.length} 欄；「—」表示原表無數字`, `${b.cats.length} rows × ${b.ser.length} columns; “—” = no figure`)}</span></div>`;
+  }
+
+  function qCsv() {
+    if (!q.d) return;
+    const b = qBuild();
+    const esc = (s) => (/[",\n]/.test(String(s)) ? `"${String(s).replace(/"/g, '""')}"` : String(s));
+    const lines = [[Q_DIM[b.X], ...b.ser.map((s) => s.name)].map(esc).join(',')];
+    b.cats.forEach((c, i) => lines.push([c, ...b.ser.map((s) => (s.data[i] ?? ''))].map(esc).join(',')));
+    if (b.fixedDesc.length) lines.unshift(`# ${tr('表', 'Table ')}${q.id} ${q.d.title}；${b.fixedDesc.join('；')}`);
+    else lines.unshift(`# ${tr('表', 'Table ')}${q.id} ${q.d.title}`);
+    const blob = new Blob(['﻿' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = `${tr('表', 'table')}${q.id}_${b.cats[0]}-${b.cats[b.cats.length - 1]}.csv`.replace(/[\\/:*?"<>|\s]/g, '');
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  }
+
+  async function qSelectTable(id) {
+    q.id = id;
+    qMsg(tr('載入中…', 'Loading…'));
+    let d;
+    try { d = await qLoad(id); } catch (e) { qMsg(tr('資料載入失敗，請重新整理頁面。', 'Failed to load data. Please reload.')); return; }
+    if (q.id !== id) return;   // 載入期間又換了表
+    qMsg('');
+    q.d = d;
+    q.idx = new Map(d.recs.map((r) => [`${r[0]}|${r[1]}|${r[2]}`, r[3]]));
+    const kinds = ['m', 'y', 'c'].filter((k) => d.recs.some((r) => r[0] === k));
+    $q('qKind').innerHTML = kinds.map((k) => `<option value="${k}">${Q_KIND[k]}</option>`).join('');
+    q.kind = kinds[0]; $q('qKind').value = q.kind;
+    q.from = q.to = null;
+    q.rows.clear(); q.cols.clear(); q.keep = {};
+    // 有數字的欄（少數表的第一欄是文字說明）
+    const numCols = d.cols.map((_, i) => i).filter((i) => d.recs.some((r) => r[3][i] != null));
+    const colPool = numCols.length ? numCols : [0];
+    q.cols.add(colPool[0]);
+    if (qHasRows()) {
+      // 機關別等單期表：預設比較各地方法院（沒有法院列就取前 10 列）、最新一期
+      const courts = d.rows.map((r, i) => (isDistrictCourt(r) ? i : -1)).filter((i) => i >= 0);
+      (courts.length ? courts : d.rows.slice(0, 10).map((_, i) => i)).forEach((i) => q.rows.add(i));
+      q.x = 'row'; q.s = 'col';
+    } else {
+      q.x = 'period'; q.s = 'col';
+    }
+    colPool.slice(0, 5).forEach((i) => q.cols.add(i));
+    qRefreshControls();
+    qDraw();
+  }
+
+  function renderQuery() {
+    if (!QIDX.length) { qMsg(tr('找不到查詢資料，請先執行 python scripts/build_data.py。', 'Query data not found.')); return; }
+    if (q.init) { if (q.d) qDraw(); return; }
+    q.init = true;
+    $q('qTable').innerHTML = QIDX.map((t) => `<option value="${t.id}">${tr('表', 'Table ')}${t.id.length > 2 ? t.id.replace(/^(\d\d)(\d\d)$/, '$1–$2') : t.id}　${t.title}</option>`).join('');
+    $q('qTable').addEventListener('change', (e) => qSelectTable(e.target.value));
+    $q('qKind').addEventListener('change', (e) => { q.kind = e.target.value; q.from = q.to = null; qFillPeriods(); qDraw(); });
+    $q('qFrom').addEventListener('change', (e) => { q.from = e.target.value; qDraw(); });
+    $q('qTo').addEventListener('change', (e) => { q.to = e.target.value; qDraw(); });
+    $q('qX').addEventListener('change', (e) => {
+      const prev = q.x;
+      q.x = e.target.value;
+      // 原本放在列的維度改放到欄，換了之後仍是同一批項目
+      if (q.s === q.x || !q.s) q.s = prev !== q.x ? prev : '';
+      qRefreshControls(); qDraw();
+    });
+    $q('qSeries').addEventListener('change', (e) => { q.s = e.target.value; qRefreshControls(); qDraw(); });
+    $q('qCsv').addEventListener('click', qCsv);
+    const first = QIDX.find((t) => t.id === '39') || QIDX[0];
+    $q('qTable').value = first.id;
+    qSelectTable(first.id);
+  }
+
   // ---------- 分頁、主題 ----------
   const rendered = {};
-  const RENDER = { home: renderHome, courts: renderCourts, levels: renderLevels, crime: renderCrime, life: renderLife, youth: renderYouth, glossary: renderGlossary };
+  const RENDER = { home: renderHome, courts: renderCourts, levels: renderLevels, crime: renderCrime, life: renderLife, youth: renderYouth, query: renderQuery, glossary: renderGlossary };
   function show(tab, push) {
     document.querySelectorAll('.tabs button').forEach((b) => b.setAttribute('aria-selected', String(b.dataset.tab === tab)));
     document.querySelectorAll('.tab-panel').forEach((p) => { p.hidden = p.id !== `tab-${tab}`; });

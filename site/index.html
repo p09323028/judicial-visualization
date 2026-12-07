@@ -49,6 +49,7 @@
     <button role="tab" data-tab="crime" data-i18n="tab-crime">刑事犯罪</button>
     <button role="tab" data-tab="life" data-i18n="tab-life">保護令與卡債</button>
     <button role="tab" data-tab="youth" data-i18n="tab-youth">少年與通訊監察</button>
+    <button role="tab" data-tab="query" data-i18n="tab-query">資料查詢</button>
     <button role="tab" data-tab="glossary" data-i18n="tab-glossary">名詞解釋</button>
   </nav>
 </header>
@@ -218,6 +219,40 @@
     </div>
   </section>
 
+  <!-- 資料查詢 -->
+  <section id="tab-query" class="tab-panel" role="tabpanel" hidden>
+    <p class="lede" data-i18n="query-lede">自由查詢月報資料庫：選一張統計表，再決定表格的列和欄要放期間、類別（法院、罪名等）還是指標，結果以表格呈現。資料涵蓋 110 年起各期月報，以最新一期公布的數字為準。</p>
+    <div class="filters">
+      <label class="q-wide"><span data-i18n="q-table">統計表</span>
+        <select id="qTable"></select>
+      </label>
+      <label><span data-i18n="q-kind">期間類型</span>
+        <select id="qKind"></select>
+      </label>
+      <label id="qFromWrap"><span data-i18n="q-from">起</span>
+        <select id="qFrom"></select>
+      </label>
+      <label><span id="qToLabel" data-i18n="q-to">迄</span>
+        <select id="qTo"></select>
+      </label>
+    </div>
+    <div class="filters">
+      <label><span data-i18n="q-x">表格的列</span>
+        <select id="qX"></select>
+      </label>
+      <label><span data-i18n="q-series">表格的欄</span>
+        <select id="qSeries"></select>
+      </label>
+      <button id="qCsv" class="ghost-btn" type="button" data-i18n="q-csv">下載 CSV</button>
+    </div>
+    <div class="grid two q-pickers">
+      <div class="card q-picker" id="qRowsBox"></div>
+      <div class="card q-picker" id="qColsBox"></div>
+    </div>
+    <p class="hint q-msg" id="qMsg" hidden></p>
+    <div class="card" id="c-query"></div>
+  </section>
+
   <!-- 名詞解釋 -->
   <section id="tab-glossary" class="tab-panel" role="tabpanel" hidden>
     <p class="lede" data-i18n="glossary-lede">統計表裡的用語跟日常用法不太一樣，這裡用白話說明。</p>
@@ -241,6 +276,7 @@
 <div id="tooltipRoot"></div>
 <script src="assets/vendor/echarts.min.js"></script>
 <script src="data/data.js"></script>
+<script src="data/q/index.js"></script>
 <script src="assets/i18n.js"></script>
 <script src="assets/app.js"></script>
 </body>

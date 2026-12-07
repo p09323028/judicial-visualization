@@ -129,6 +129,59 @@ def build_table(con, t: int, start: str) -> dict | None:
     return tbl
 
 
+# ---------- 查詢分頁用的資料（110 年起全部，每表一檔，選到才載入） ----------
+QUERY_SQL = """
+SELECT release, ref_type, ref_period, section, row_label, col_label, value, seq FROM (
+  SELECT o.*, MAX(release) OVER (PARTITION BY tbl, ref_type, ref_period, section, row_label) AS mr
+  FROM observations o
+  WHERE tbl = :tbl AND ref_type IN ('month', 'year', 'ytd', 'cumulative')
+    AND NOT EXISTS (SELECT 1 FROM exclusions e WHERE e.release = o.release AND e.tbl = o.tbl
+                    AND e.ref_type = o.ref_type AND e.ref_period = o.ref_period)
+) WHERE release = mr
+ORDER BY release DESC, seq
+"""
+QUERY_KIND = {"month": "m", "year": "y", "ytd": "c", "cumulative": "c"}
+
+
+def build_query(con) -> int:
+    """輸出 site/data/q/tNN.js（window.JQ[表號]）與 index.js（window.JQ_INDEX 表清單）。
+
+    recs 每筆為 [期間類型 m/y/c, 期間, 列序號, [各欄數值]]；c 為「1 月累計到該月」。
+    列、欄依最新一期原表的順序，只出現在舊期別的排在後面。
+    """
+    qdir = OUT / "q"
+    qdir.mkdir(parents=True, exist_ok=True)
+    index = []
+    for tbl_id, title, kind, first, last in con.execute(
+        "SELECT tbl, title, kind, first_release, last_release FROM tables ORDER BY tbl"
+    ).fetchall():
+        rows: list[str] = []
+        cols: list[str] = []
+        ridx: dict[str, int] = {}
+        cidx: dict[str, int] = {}
+        recs: dict[tuple, dict] = {}
+        for _rel, rt, per, sec, row, col, v, _seq in con.execute(QUERY_SQL, {"tbl": tbl_id}):
+            key = f"{sec}/{row}" if sec else row
+            if key not in ridx:
+                ridx[key] = len(rows)
+                rows.append(key)
+            if col not in cidx:
+                cidx[col] = len(cols)
+                cols.append(col)
+            recs.setdefault((QUERY_KIND[rt], per, ridx[key]), {})[cidx[col]] = v
+        out = [[k, per, r, [vals.get(i) for i in range(len(cols))]] for (k, per, r), vals in sorted(recs.items())]
+        doc = {"id": tbl_id, "title": title, "kind": kind, "cols": cols, "rows": rows, "recs": out}
+        (qdir / f"t{tbl_id}.js").write_text(
+            f"(window.JQ=window.JQ||{{}})['{tbl_id}']=" + json.dumps(doc, ensure_ascii=False, separators=(",", ":")) + ";",
+            encoding="utf-8",
+        )
+        index.append({"id": tbl_id, "title": title, "kind": kind, "first": first, "last": last})
+    (qdir / "index.js").write_text(
+        "window.JQ_INDEX=" + json.dumps(index, ensure_ascii=False, separators=(",", ":")) + ";", encoding="utf-8"
+    )
+    return len(index)
+
+
 def build():
     if not DB.exists():
         sys.exit(f"找不到資料庫 {DB}；請先在 stats-db 執行 python etl/load.py")
@@ -162,7 +215,9 @@ def build():
     bundle = {"meta": meta, "tables": {f"t{t:02d}": tbl for t, tbl in tables.items()}}
     (OUT / "data.js").write_text("window.JUDICIAL_DATA=" + json.dumps(bundle, ensure_ascii=False, separators=(",", ":")) + ";", encoding="utf-8")
 
+    nq = build_query(con)
     print(f"完成：{len(tables)} 張表，{run[0]}～{meta['latestLabel']}，輸出至 {OUT.relative_to(ROOT)}")
+    print(f"查詢分頁：{nq} 張表（{releases[0]} 起全部資料），輸出至 {(OUT / 'q').relative_to(ROOT)}")
     if notes:
         print(f"\n說明 {len(notes)} 則：")
         for n in notes:

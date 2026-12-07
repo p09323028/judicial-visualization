@@ -451,3 +451,46 @@ table.data-table { border-collapse: collapse; width: 100%; font-size: 13px; font
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition-duration: .01ms !important; animation-duration: .01ms !important; scroll-behavior: auto !important; }
 }
+
+/* ---------- 資料查詢 ---------- */
+.filters .q-wide select { min-width: min(420px, 80vw); max-width: 100%; }
+.filters .q-wide { max-width: 100%; }
+#tab-query .filters { margin-bottom: 16px; }
+#tab-query .filters .ghost-btn { min-height: 44px; }
+.q-pickers { margin-bottom: 16px; }
+.q-picker[hidden] { display: none; }
+.q-picker h3 { display: flex; align-items: baseline; gap: 8px; }
+.q-picker h3 .q-count { font-size: 13px; font-weight: 500; color: var(--text-secondary); }
+.q-tools { display: flex; gap: 8px; flex-wrap: wrap; margin: 8px 0; }
+.q-tools input[type="search"] {
+  flex: 1 1 160px; min-width: 0; font: inherit; font-size: 14px; color: var(--text-primary);
+  background: var(--surface-1); border: 1px solid var(--baseline); border-radius: var(--radius-sm);
+  min-height: 40px; padding: 0 12px;
+}
+.q-list {
+  max-height: 240px; overflow-y: auto; border: 1px solid var(--grid); border-radius: var(--radius-sm);
+  padding: 4px 0; margin: 0;
+}
+.q-list label {
+  display: flex; align-items: center; gap: 10px; padding: 6px 12px; min-height: 36px;
+  font-size: 14px; line-height: 1.4; color: var(--text-primary); cursor: pointer;
+}
+.q-list label:hover { background: var(--surface-2); }
+.q-list label[hidden] { display: none; }
+.q-list input { width: 16px; height: 16px; flex: none; accent-color: var(--accent); margin: 0; }
+.q-msg { margin: 0 0 16px; }
+@media (max-width: 640px) {
+  .filters .q-wide select { min-width: 0; width: 100%; }
+  .filters .q-wide { width: 100%; }
+}
+/* 查詢結果表格：表頭固定在上、列標題固定在左 */
+.q-table { max-height: min(70vh, 720px); margin: 8px 0 12px; }
+.q-table .data-table th, .q-table .data-table td { padding: 8px 14px; }
+.q-table tbody th {
+  position: sticky; left: 0; z-index: 1; text-align: left; font-weight: 600; color: var(--text-primary);
+  background: var(--surface-1); border-bottom: 1px solid var(--grid);
+}
+.q-table thead th { white-space: normal; min-width: 88px; vertical-align: bottom; line-height: 1.4; }
+.q-table thead th:first-child { position: sticky; left: 0; z-index: 2; min-width: 140px; }
+.q-table tbody tr:hover th { background: var(--surface-2); }
+#c-query .card-foot { flex-wrap: wrap; gap: 4px 16px; }
